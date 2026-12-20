@@ -1,0 +1,75 @@
+name: build-qemu-user-amd64
+
+on:
+  workflow_dispatch:
+    inputs:
+      qemu_ref:
+        description: "QEMU git ref (tag/branch/commit)"
+        required: false
+        default: "v9.2.0"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    container:
+      image: debian:trixie
+
+    steps:
+      - name: Install build deps
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates git build-essential pkg-config python3 \
+            ninja-build meson perl bison flex \
+            libglib2.0-dev libpixman-1-dev zlib1g-dev libcapstone-dev \
+            libslirp-dev libfdt-dev liburing-dev
+          rm -rf /var/lib/apt/lists/*
+
+      - name: Fetch QEMU
+        run: |
+          git clone https://gitlab.com/qemu-project/qemu.git /src
+          cd /src
+          git checkout "${{ inputs.qemu_ref }}"
+
+      - name: Configure amd64 linux-user only
+        run: |
+          cd /src
+          mkdir -p build
+          meson setup build \
+            --prefix=/usr \
+            --libdir=lib/x86_64-linux-gnu \
+            --buildtype=release \
+            -Dsystem=false \
+            -Duser=true \
+            -Dlinux_user=true \
+            -Ddocs=disabled \
+            -Dcapstone=enabled \
+            -Dslirp=enabled \
+            -Dtargets=x86_64-linux-user
+
+      - name: Build
+        run: |
+          cd /src
+          ninja -C build qemu-x86_64
+
+      - name: Verify it is dynamically linked
+        run: |
+          cd /src
+          file build/qemu-x86_64
+          ldd build/qemu-x86_64 || true
+          readelf -l build/qemu-x86_64 | grep 'Requesting program interpreter' || true
+
+      - name: Stage output
+        run: |
+          cd /src
+          mkdir -p out
+          cp build/qemu-x86_64 out/
+          cp build/qemu-x86_64 out/qemu-user-amd64
+          tar -C out -czf qemu-user-amd64-trixie.tar.gz .
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: qemu-user-amd64-trixie
+          path: /src/qemu-user-amd64-trixie.tar.gz
