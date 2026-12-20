@@ -20,10 +20,10 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends \
-            ca-certificates git build-essential pkg-config python3 \
-            ninja-build meson perl bison flex \
-            libglib2.0-dev libpixman-1-dev zlib1g-dev libcapstone-dev \
-            libslirp-dev libfdt-dev liburing-dev
+            ca-certificates git build-essential python3 \
+            pkg-config ninja-build \
+            libglib2.0-dev libpixman-1-dev zlib1g-dev \
+            libcapstone-dev libslirp-dev libfdt-dev
           rm -rf /var/lib/apt/lists/*
 
       - name: Fetch QEMU
@@ -32,44 +32,43 @@ jobs:
           cd /src
           git checkout "${{ inputs.qemu_ref }}"
 
-      - name: Configure amd64 linux-user only
+      - name: Configure x86_64 linux-user only
         run: |
           cd /src
           mkdir -p build
-          meson setup build \
+          cd build
+          ../configure \
             --prefix=/usr \
-            --libdir=lib/x86_64-linux-gnu \
-            --buildtype=release \
-            -Dsystem=false \
-            -Duser=true \
-            -Dlinux_user=true \
-            -Ddocs=disabled \
-            -Dcapstone=enabled \
-            -Dslirp=enabled \
-            -Dtargets=x86_64-linux-user
+            --target-list=x86_64-linux-user \
+            --disable-system \
+            --disable-tools \
+            --disable-docs \
+            --enable-capstone \
+            --enable-slirp \
+            --extra-cflags='-O2' \
+            --extra-ldflags='-Wl,-rpath,/usr/lib/x86_64-linux-gnu'
 
       - name: Build
         run: |
-          cd /src
-          ninja -C build qemu-x86_64
+          cd /src/build
+          make -j"$(nproc)" qemu-x86_64
 
-      - name: Verify it is dynamically linked
+      - name: Verify dynamic linking
         run: |
-          cd /src
-          file build/qemu-x86_64
-          ldd build/qemu-x86_64 || true
-          readelf -l build/qemu-x86_64 | grep 'Requesting program interpreter' || true
+          cd /src/build
+          file qemu-x86_64
+          readelf -l qemu-x86_64 | grep 'Requesting program interpreter'
+          ldd qemu-x86_64
 
       - name: Stage output
         run: |
-          cd /src
-          mkdir -p out
-          cp build/qemu-x86_64 out/
-          cp build/qemu-x86_64 out/qemu-user-amd64
-          tar -C out -czf qemu-user-amd64-trixie.tar.gz .
+          cd /src/build
+          mkdir -p /tmp/out
+          cp qemu-x86_64 /tmp/out/qemu-user-amd64
+          tar -C /tmp/out -czf /tmp/qemu-user-amd64-trixie.tar.gz .
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: qemu-user-amd64-trixie
-          path: /src/qemu-user-amd64-trixie.tar.gz
+          path: /tmp/qemu-user-amd64-trixie.tar.gz
