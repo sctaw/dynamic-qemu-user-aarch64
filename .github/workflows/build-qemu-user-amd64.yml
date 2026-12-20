@@ -42,6 +42,13 @@ jobs:
           cd /src
           git checkout --detach "$QEMU_REF"
 
+      - name: Apply sched_attr libc compatibility fix
+        run: |
+          cd /src
+          if ! grep -q '^#ifndef SCHED_ATTR_SIZE_VER0$' linux-user/syscall.c; then
+            git show --format= --binary 27a8d899c7a100fd5aa040a8b993bb257687c393 -- linux-user/syscall.c | git apply
+          fi
+
       - name: Configure x86_64 linux-user for ARM64 host
         run: |
           cd /src
