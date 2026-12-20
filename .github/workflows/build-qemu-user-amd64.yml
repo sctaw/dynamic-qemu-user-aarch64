@@ -1,4 +1,4 @@
-name: build-qemu-user-amd64
+name: build-qemu-user-x86_64-on-arm64
 
 on:
   workflow_dispatch:
@@ -8,9 +8,12 @@ on:
         required: false
         default: "v9.2.0"
 
+permissions:
+  contents: read
+
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
 
     container:
       image: debian:trixie
@@ -27,12 +30,19 @@ jobs:
           rm -rf /var/lib/apt/lists/*
 
       - name: Fetch QEMU
+        env:
+          QEMU_REF: ${{ inputs.qemu_ref }}
         run: |
+          set -eu
+          if ! printf '%s\n' "$QEMU_REF" | grep -Eq '^[A-Za-z0-9_][A-Za-z0-9._/-]*$'; then
+            echo "Invalid QEMU ref: use a tag, branch, or commit without shell metacharacters." >&2
+            exit 1
+          fi
           git clone https://gitlab.com/qemu-project/qemu.git /src
           cd /src
-          git checkout "${{ inputs.qemu_ref }}"
+          git checkout --detach "$QEMU_REF"
 
-      - name: Configure x86_64 linux-user only
+      - name: Configure x86_64 linux-user for ARM64 host
         run: |
           cd /src
           mkdir -p build
@@ -45,8 +55,7 @@ jobs:
             --disable-docs \
             --enable-capstone \
             --enable-slirp \
-            --extra-cflags='-O2' \
-            --extra-ldflags='-Wl,-rpath,/usr/lib/x86_64-linux-gnu'
+            --extra-cflags='-O2'
 
       - name: Build
         run: |
@@ -57,18 +66,20 @@ jobs:
         run: |
           cd /src/build
           file qemu-x86_64
-          readelf -l qemu-x86_64 | grep 'Requesting program interpreter'
-          ldd qemu-x86_64
+          readelf -h qemu-x86_64 | grep -Eq 'Machine:[[:space:]]+AArch64'
+          readelf -l qemu-x86_64 | grep -F 'Requesting program interpreter: /lib/ld-linux-aarch64.so.1'
+          ldd qemu-x86_64 | tee /tmp/qemu-ldd.txt
+          ! grep -Fq 'not found' /tmp/qemu-ldd.txt
 
       - name: Stage output
         run: |
           cd /src/build
           mkdir -p /tmp/out
-          cp qemu-x86_64 /tmp/out/qemu-user-amd64
-          tar -C /tmp/out -czf /tmp/qemu-user-amd64-trixie.tar.gz .
+          cp qemu-x86_64 /tmp/out/qemu-x86_64
+          tar -C /tmp/out -czf /tmp/qemu-user-x86_64-trixie-arm64-host.tar.gz .
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: qemu-user-amd64-trixie
-          path: /tmp/qemu-user-amd64-trixie.tar.gz
+          name: qemu-user-x86_64-trixie-arm64-host
+          path: /tmp/qemu-user-x86_64-trixie-arm64-host.tar.gz
